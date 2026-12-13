@@ -2,6 +2,7 @@
 Despliegue del ERP Odoo 19 en AWS con una arquitectura de 3 capas en alta disponibilidad.
 
 ## Fase 1. Análisis, diseño y documentación
+### Definición de la arquitectura en 3 capas y ventajas e inconvenientes frente a un único servidor (monolito) y a una arquitectura en 2 capas
 Una arquitectura de 3 capas en AWS se compone por una capa de **presentación** (pública), una capa de **aplicación** (privada) y una capa de **datos** (privada).
 Para llevar a cabo esta arquitectura necesitamos crear una VPC con 6 subredes: 2 públicas para la capa de presentación y 4 privadas para las capas de aplicación y de datos. Cada capa tiene una subred en la AZ (Availability Zone) A y la otra en la AZ B para conservar una alta disponibilidad en el caso de que se caigan los servidores de una de las dos.
 
@@ -11,7 +12,7 @@ Las subredes privadas obtienen su acceso a internet mediante un NAT Gateway que 
 En esta arquitectura esto nos permite proteger de terceros las capas de aplicación y de datos para evitar exponer información sensible y que caiga en manos inadecuadas (ciberdelincuentes). Esta es la ventaja principal de la arquitectura en 3 capas frente a la de un único servidor (monolito) y a la arquitectura en dos capas. Además, la arquitectura en monolito solamente utiliza una AZ por lo que si el servidor se cae, la aplicación dejaría de funcionar, lo que podría ocasionar pérdidas económicas a la empresa. Esto último no perjudica a una arquitectura en dos capas, puesto que se utilizan dos AZs como en la arquitectura de tres capas, pero la capa de aplicación está totalmente expuesta a Internet, por lo que podría ser vulnerada y que un ciberdelincuente obtuviese finalmente acceso a la capa de datos (a pesar de que las bases de datos se encontrasen alojadas en subredes privadas).
 La única ventaja que yo observo en estas dos arquitecturas frente a la de 3 capas es que son más sencillas de montar y, por lo tanto, mucho más económicas de mantener, por lo que podrían ser ideales para una PYME (por ejemplo).
 
-#### Descripción de los elementos de una arquitectura en 3 capas
+### Descripción de los elementos de una arquitectura en 3 capas
 - **VPC**: Una Virtual Private Cloud es una red virtual privada y aislada dentro de una nube pública. Se utiliza para gestionar recursos (instancias EC2, bases de datos y contenedores) y tener control absoluto sobre direccionamiento IP, rutas y seguridad. 
 - **Subredes**: Son un rango de direcciones IP dentro de la VPC. Se utilizan para crear recursos de AWS (como instancias de EC2) en subredes específicas. Pueden ser públicas (permiten el acceso directo a Internet) o privadas (restringen la comunicación a la red interna de la VPC).
 - **IGW**: El Internet Gateway (*puerta de enlace de Internet*) es el componente de la VPC que permite la comunicación a Internet de forma bidireccional (permite que los recursos con IP pública envíen y reciban tráfico externo). Permite que una subred sea pública siempre y cuando su tabla de rutas (route table) contenga la ruta `0.0.0.0/0 -> IGW`.
@@ -24,4 +25,86 @@ La única ventaja que yo observo en estas dos arquitecturas frente a la de 3 cap
 - **EC2 con Docker**: EC2 es un servidor virtual en la nube donde corre la aplicación; se lanza a partir de una AMI (*Amazon Machine Image*) que contiene el software y el sistema operativo necesarios para arrancar la EC2. Docker es la plataforma que empaqueta Odoo (en el caso de este proyecto) en un contenedor sobre ese servidor.
 - **EFS**: Elastic File System es un servicio de almacenamiento de archivos elástico y sin servidor, que tiene como objetivo compartir datos de archivos sin aprovisionar ni administrar capacidad (crece y disminuye automáticamente a medida que se añaden o eliminan archivos). De este modo, es capaz de dar un sistema de archivos común a varias instancias a la vez.
 - **RDS Multi-AZ**: Una Relational Database Service es un servicio de alta disponibilidad que mantiene una réplica de la base de datos "en espera" en otra zona de disponibilidad (AZ). Si la instancia principal o su zona fallan, RDS la sustituye automáticamente por la réplica. Por lo tanto, su función principal es dar alta disponibilidad a la base de datos sin intervención manual.
-- **Security Groups**: Un grupo de seguridad funciona como un firewall virtual que controla el tráfico que puede llegar a un recurso y salir de él según las reglas que se hayan establecido previamente. 
+- **Security Groups**: Un grupo de seguridad funciona como un firewall virtual que controla el tráfico que puede llegar a un recurso y salir de él según las reglas que se hayan establecido previamente.
+
+### Diagrama de la arquitectura en 3 capas
+
+
+### Plan de direccionamiento
+| Subred | CIDR | AZ | Tipo | Ruta 0.0.0.0/0 | Recursos |
+|---|---|---|---|---|---|
+| odoo-public-a | 10.100.1.0/24 | A | Pública | Internet Gateway | ALB, NAT Gateway, Bastion Host |
+| odoo-public-b | 10.100.2.0/24 | B | Pública | Internet Gateway | ALB |
+| odoo-app-a | 10.100.3.0/24 | A | Privada (aplicación) | NAT Gateway | EC2 Odoo (ASG), EFS |
+| odoo-app-b | 10.100.4.0/24 | B | Privada (aplicación) | NAT Gateway | EC2 Odoo (ASG), EFS |
+| odoo-data-a | 10.100.5.0/24 | A | Privada (datos) | Sin salida a Internet | RDS principal |
+| odoo-data-b | 10.100.6.0/24 | B | Privada (datos) | Sin salida a Internet | RDS standby |
+
+### Tabla de grupos de seguridad
+| Security Group     | Asociado a                        | Inbound rules     | Origen                       |
+| ------------------ | --------------------------------- | ----------------- | ---------------------------- |
+| SG-ALB             | Application Load Balancer         | HTTP 80           | 0.0.0.0/0 (IGW)              |
+| SG-Bastion         | EC2 Bastion Host                  | SSH 22            | IP pública (Mi IP)           |
+| SG-EC2             | Instancias Odoo (Launch Template) | HTTP 80 <br> SSH 22 | SG-ALB <br> SG-Bastion     |
+| SG-EFS             | Montaje de EFS                    | NFS 2049          | SG-EC2                       |
+| SG-Postgres        | Instancia RDS                     | PostgreSQL 5432   | SG-EC2                       |
+
+### Explicación de por qué Odoo necesita EFS y RDS
+Odoo necesita EFS y RDS porque el ASG crea y elimina instancias constantemente (como se ha mencionado previamente hace comprobaciones de estado en cada una de las instancias y las sustituye si son malas), por lo que si no utilizara EFS y RDS, todo lo guardado dentro del disco de una instancia o dentro de un contenedor se perdería. El ASG también puede eliminar una instancia cuando se reduce la capacidad de la aplicación o cuando se termina con una de ellas a mano, que, de cualquiera de los dos modos, la instancia se ve reemplazada de inmediato sin perder nada de información (siempre y cuando se utilice EFS y RDS).
+Por ello, si se guardara únicamente la información en el contenedor quedaría en su capa de escritura y se perdería al eliminarse; en el disco de la instancia ocurriría lo mismo y se perderían la base de datos, los adjuntos y las sesiones guardadas.
+
+### Estimación del coste mensual 
+
+
+
+## Fase 2. Capa de red y seguridad
+### Mapa de recursos de la VPC
+<img width="1622" height="596" alt="mapa-recursos-VPC" src="https://github.com/user-attachments/assets/103ea43d-1095-4517-acac-3e3eaaebd630" /> 
+
+
+### Listado de subredes con su CIDR y AZ
+<img width="1680" height="242" alt="subredes-CIDR-AZ" src="https://github.com/user-attachments/assets/9e1350dc-ce59-4cd4-beca-d0a16a097d6a" />
+
+
+### Tablas de rutas con sus asociaciones
+**Tabla de ruta pública que tiene asociadas las dos subredes públicas**
+<img width="1173" height="378" alt="public-Route-Table" src="https://github.com/user-attachments/assets/f22106ad-96bb-473b-a738-518b9fd307ee" />
+
+**Tabla de ruta de aplicación que tiene asociadas las dos subredes privadas destinadas a la app**
+<img width="1157" height="384" alt="app-Route-Table" src="https://github.com/user-attachments/assets/66770c96-fc46-4679-ab7b-410bdb75b52f" />
+
+**Tabla de ruta de datos que tiene asociadas las dos subredes privadas destinadas a la base de datos**
+<img width="1156" height="365" alt="data-Route-Table" src="https://github.com/user-attachments/assets/58d768d6-24a0-498c-bf33-05f0bb7bbca6" />
+
+
+### Reglas de entrada de cada grupo de seguridad
+**SG del Balanceador**
+<img width="1202" height="494" alt="SG-ALB" src="https://github.com/user-attachments/assets/141590db-ca41-4d8c-8e25-27594f9acebd" />
+
+**SG del Bastion Host**
+<img width="1246" height="502" alt="SG-bastion" src="https://github.com/user-attachments/assets/ce5269bd-3a05-4871-a56e-4a697edd5c28" />
+
+**SG de la instancia EC2**
+<img width="1358" height="517" alt="SG-EC2" src="https://github.com/user-attachments/assets/1cd347e0-53c0-437b-ab64-d4e7beb8ddc7" />
+
+**SG del EFS**
+<img width="1337" height="497" alt="SG-EFS" src="https://github.com/user-attachments/assets/80eca465-9c6a-470b-a813-7efc82245226" />
+
+**SG del Postgres**
+<img width="1388" height="500" alt="SG-postgres" src="https://github.com/user-attachments/assets/54411323-5d14-4663-8f5f-dfd13388c179" />
+
+
+### Conexión SSH al bastion
+Para la conexión por SSH al EC2 Bastion Host me he dirigido a la página que lanza mi laboratorio actual y he abierto AWS Details para poder descargar el archivo PEM que contiene la clave privada para poder conectarme posteriormente a la instancia desde mi máquina por el puerto 22. 
+<img width="1771" height="645" alt="pem" src="https://github.com/user-attachments/assets/08cc086f-1ea9-4e22-ad05-23f666e419c1" />
+
+Una vez descargada, he abierto una consola de Ubuntu (desde PowerShell ya que yo utilizo Windows) y he realizado los siguientes pasos:
+1. He creado un directorio oculto llamado *ssh*.
+2. He utilizado el comando `chmod 700` en dicho directorio para otorgar únicamente permiso absoluto a mi usuario y quitar los permisos de lectura, escritura y ejecución a grupos y otros (comprobado en la siguiente línea de comandos con `ls -la` para listar archivos ocultos y mostrar el directorio en formato largo.
+3. He copiado el archivo .pem descargado previamente (*labuser.pem*) de mi directorio de descargas al nuevo directorio *ssh*.
+4. He cambiado los permisos del archivo *labuser.pem* con el comando `chmod 400` para otorgar solamente permiso de lectura a mi usuario y posteriormente he comprobado que el comando se ha ejecutado con éxito.
+5. He lanzado el comando `ssh -i` seguido del archivo .pem y la IP pública de la máquina EC2 del bastion creada con Amazon Linux 2023 para autenticarme con mi clave privada y poder tomar control de la EC2.
+<img width="757" height="560" alt="pem2" src="https://github.com/user-attachments/assets/44981309-9cf9-43c2-9730-931afa3c8b1e" />
+
+*NOTA: Crear el directorio **ssh** en oculto y realizar el cambio de permisos de dicho directorio y del archivo .pem lo he hecho voluntariamente como medida preventiva de seguridad, al igual que la censura de mi IP pública y la IP de mi instancia de EC2.*
+
