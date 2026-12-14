@@ -106,5 +106,67 @@ Una vez descargada, he abierto una consola de Ubuntu (desde PowerShell ya que yo
 5. He lanzado el comando `ssh -i` seguido del archivo .pem y la IP pública de la máquina EC2 del bastion creada con Amazon Linux 2023 para autenticarme con mi clave privada y poder tomar control de la EC2.
 <img width="757" height="560" alt="pem2" src="https://github.com/user-attachments/assets/44981309-9cf9-43c2-9730-931afa3c8b1e" />
 
-*NOTA: Crear el directorio **ssh** en oculto y realizar el cambio de permisos de dicho directorio y del archivo .pem lo he hecho voluntariamente como medida preventiva de seguridad, al igual que la censura de mi IP pública y la IP de mi instancia de EC2.*
+> *NOTA: Crear el directorio **ssh** en oculto y realizar el cambio de permisos de dicho directorio y del archivo .pem lo he hecho voluntariamente como medida preventiva de seguridad, al igual que la censura de mi IP pública y la IP de mi instancia de EC2.*
+
+
+## Fase 3. Capa de datos y primera instancia de Odoo
+### RDS en Multi-AZ y sin acceso público
+<img width="1404" height="828" alt="rds1" src="https://github.com/user-attachments/assets/9a9a71a2-a55d-49b4-a848-7339684fd16b" />
+<img width="718" height="315" alt="rds2" src="https://github.com/user-attachments/assets/378aa38f-3e87-4879-951f-f90bba3e83b5" />
+
+
+### DB subnet group
+<img width="1257" height="477" alt="SUBNET" src="https://github.com/user-attachments/assets/df9e4233-5a79-4888-b37c-d670105fed31" />
+
+
+
+### EFS con puntos de montaje en las dos AZ
+<img width="1521" height="800" alt="efs" src="https://github.com/user-attachments/assets/68fcf5d8-7a53-4a6b-b24f-cf1cf210b5f0" />
+
+
+
+### Conexión por SSH a la primera instancia Odoo a través del Bastion
+> *NOTA: Adjunto una resolución de problemas que he tenido a la hora de conectarme por SSH a la instancia a través del Bastion Host.*
+
+En esta primera captura se aprecia como no podía conectarme con el agente SSH porque no lo había arrancado en esa terminal, por lo que he usado el comando `eval "$(ssh-agent -s)` para configurar la terminal y poder utilizar el agente.
+Posteriormente, al ejecutar `ssh -J ec2-user@100.57.93.87 ubuntu@10.100.3.113` para entrar a la instancia de Odoo privada a través del bastion, mi terminal se ha quedado colgada y he tenido que cancelar el comando con `Ctrl + C`.
+<img width="736" height="193" alt="1" src="https://github.com/user-attachments/assets/2b3439ab-f8b5-4d60-bf3e-22234f85a3ac" />
+
+Para averiguar que ha podido fallar exactamente, he ejecutado el siguiente comando `ssh -v -J ec2-user@100.57.93.87 ubuntu@10.100.3.113` (con *verbose* para que me especificara cuál podía ser el problema de conexión). Como podemos observar el log se detiene cuando se conecta por el puerto 22 al bastion.
+<img width="883" height="537" alt="2" src="https://github.com/user-attachments/assets/b38ad635-c67c-4f88-a238-7e958420b320" />
+
+He mirado cuál es mi IP pública con el comando `curl ifconfig.me` y comparándola con la IP pública que había configurado ayer en el bastion, he descubierto que había cambiado (terminación actualmente en 8 y en el bastion terminaba en 3).
+<img width="417" height="39" alt="3" src="https://github.com/user-attachments/assets/8f3bea39-f2da-435e-a30d-16eb9f784722" />
+<img width="1243" height="228" alt="4" src="https://github.com/user-attachments/assets/ed83073a-c290-4e6a-9f0e-69425a332f10" />
+
+Una vez modificado, he podido acceder a la instancia de Odoo a través del bastion, sin embargo, al ejecutar el comando solicitado `sudo tail -f /var/log/cloud-init-output.log` para poder hacer captura de la evidencia del **final del log de cloud-init sin errores**, me he fijado que al montar la RDS se me ha olvidado ponerle nombre a la base de datos, por lo tanto he procedido a eliminar la instancia EC2 de inicialización de Odoo y la RDS para crear una nueva y volver a ejecutar el archivo bash correctamente para que popularice la RDS sin ningún error.
+<img width="1095" height="360" alt="5" src="https://github.com/user-attachments/assets/e3453a3a-e5ad-4659-83f1-2dc7ca918608" />
+
+
+### Progreso del user-data `sudo tail -f /var/log/cloud-init-output.log`
+<img width="734" height="385" alt="01" src="https://github.com/user-attachments/assets/5a64c278-1877-4a09-929c-bd9ed51c2fe6" />
+<img width="1087" height="120" alt="02" src="https://github.com/user-attachments/assets/20bb5d3b-b752-4ff4-8570-956da20f2bc1" />
+
+
+### Contenedor odoo19 en marcha `sudo docker ps` y `sudo docker logs --tail=100 odoo19`
+<img width="1092" height="94" alt="03" src="https://github.com/user-attachments/assets/706d9231-6315-4c98-b5f7-7b5eeff1799e" />
+<img width="1683" height="875" alt="04" src="https://github.com/user-attachments/assets/6d76ff11-d145-410f-ae89-71f85fba5fab" />
+
+
+### EFS montado `df -h | grep odoo-efs`
+<img width="792" height="41" alt="05" src="https://github.com/user-attachments/assets/c23aaa3e-ec09-4147-b067-e2109fc54b75" />
+
+
+
+## Fase 4. Capa de presentación, Auto Scaling y pruebas de alta disponibilidad
+Una vez listas las instancias del ASG (estado *healthy* en el Target Group) he decidido terminar con la primera instancia de inicialización.
+<img width="1275" height="607" alt="F1" src="https://github.com/user-attachments/assets/513f5076-69bc-4bee-b7a6-79fbbc3688ac" />
+<img width="1210" height="212" alt="F2" src="https://github.com/user-attachments/assets/10ebd85a-45eb-4257-9b73-fea01435ffef" />
+
+
+### Pruebas de alta disponibilidad
+1. Persistencia:
+
+*Una vez cambiada la contraseña, he instalado la aplicación Facturación de Odoo y he creado una factura con el fichero adjunto factura_demo.jpg*
+<img width="1895" height="942" alt="FFAA" src="https://github.com/user-attachments/assets/ccd592a3-0407-4cce-aaef-dc5a62c9355b" />
 
