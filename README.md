@@ -28,6 +28,8 @@ La única ventaja que yo observo en estas dos arquitecturas frente a la de 3 cap
 - **Security Groups**: Un grupo de seguridad funciona como un firewall virtual que controla el tráfico que puede llegar a un recurso y salir de él según las reglas que se hayan establecido previamente.
 
 ### Diagrama de la arquitectura en 3 capas
+<img width="1179" height="635" alt="AWS Cloud (N Virginia USA)" src="https://github.com/user-attachments/assets/96507ca6-c921-468f-9828-9caa559a4dcb" />
+
 
 
 ### Plan de direccionamiento
@@ -54,6 +56,8 @@ Odoo necesita EFS y RDS porque el ASG crea y elimina instancias constantemente (
 Por ello, si se guardara únicamente la información en el contenedor quedaría en su capa de escritura y se perdería al eliminarse; en el disco de la instancia ocurriría lo mismo y se perderían la base de datos, los adjuntos y las sesiones guardadas.
 
 ### Estimación del coste mensual 
+> *NOTA: Este precio se ha calculado teniendo en cuenta que puede haber desde 2 instancias de EC2 hasta 4 (por ello habría que hacer una media aproximada). La capacidad mensual del NAT Gateway se ha calculado sobre 1 TB al igual que la capacidad del Balanceador (ALB). En la base de datos he dejado 20 GB que es lo que yo tengo en mi proyecto en concreto.*
+<img width="1782" height="855" alt="price" src="https://github.com/user-attachments/assets/919c1fe3-22c2-4cf1-ad69-2c6d9d4b00da" />
 
 
 
@@ -170,3 +174,77 @@ Una vez listas las instancias del ASG (estado *healthy* en el Target Group) he d
 *Una vez cambiada la contraseña, he instalado la aplicación Facturación de Odoo y he creado una factura con el fichero adjunto factura_demo.jpg*
 <img width="1895" height="942" alt="FFAA" src="https://github.com/user-attachments/assets/ccd592a3-0407-4cce-aaef-dc5a62c9355b" />
 
+
+2. Autorreparación:
+
+Termino con la instancia de la AZ B:
+<img width="913" height="211" alt="p2-1" src="https://github.com/user-attachments/assets/ac120340-0fc3-4f1f-98fe-92f5fa9c13cd" />
+
+El ASG comienza a lanzar una nueva instancia de EC2:
+<img width="1656" height="366" alt="p2-2" src="https://github.com/user-attachments/assets/266f9515-43cc-4d2b-8e12-16e7a1512bf4" />
+
+Finalmente, compruebo en el Target Group del balanceador como la nueva instancia de la AZ B pasa a healthy:
+<img width="825" height="321" alt="p2-3" src="https://github.com/user-attachments/assets/4d3c053d-b681-4350-9371-0b1d50379687" />
+
+
+3. Escalado
+
+Dentro del ASG cambio la capacidad deseada de 2 a 3:
+<img width="912" height="417" alt="p3-1" src="https://github.com/user-attachments/assets/6eedae85-fad7-49e8-9fca-0086c38229d3" />
+
+La nueva instancia se crea en la AZ A:
+<img width="886" height="222" alt="p3-2" src="https://github.com/user-attachments/assets/b3c43356-3c0e-4b28-94dd-cd9064e12ea3" />
+
+Vuelvo a cambiar la capacidad deseada de 3 a 2 instancias:
+<img width="1612" height="301" alt="p3-3" src="https://github.com/user-attachments/assets/48c9c309-99fb-4b10-851a-c65f8039740a" />
+
+
+4. Failover de la base de datos
+
+Reiniciando la instancia con la opción *reboot with failover*:
+<img width="1654" height="305" alt="p4-1" src="https://github.com/user-attachments/assets/12b30b80-2162-4383-8441-1c9cda140d0d" />
+
+Comprobación de los eventos en *logs $ events* dentro de RDS:
+<img width="1435" height="268" alt="p4-2" src="https://github.com/user-attachments/assets/dd9e504d-fddc-48af-b6f4-4ec6a3876b23" />
+
+Comprobación de los segundos exactos que le ha costado reiniciarse (35 segundos en total) desde la CloudShell que tiene incorporada AWS:
+<img width="591" height="687" alt="p4-3" src="https://github.com/user-attachments/assets/0135fee7-bc7f-4c46-999a-0fd0933a179a" />
+
+
+En Odoo al actualizarlo nada más darle a la opción de *reboot with failover* seguía funcionando con total normalidad.
+
+
+5. Aislamiento
+
+Instancias sin IP pública:
+<img width="1242" height="561" alt="p5-1" src="https://github.com/user-attachments/assets/cbca95b7-22e4-4e4e-ba7c-666f241231df" />
+<img width="1219" height="566" alt="p5-2" src="https://github.com/user-attachments/assets/56344ce9-d0dc-46f6-8ba9-ced1fd270f75" />
+
+
+RDS sin IP pública:
+
+<img width="446" height="339" alt="p5-3" src="https://github.com/user-attachments/assets/a0b2643f-9c56-4e4a-82b9-8430a046d71e" />
+
+Acceso a Odoo permitido por el Balanceador (ALB) tanto de las instancias como del RDS:
+<img width="1363" height="538" alt="p5-4" src="https://github.com/user-attachments/assets/d0a4a9d8-af32-485e-98d1-56ae778ecdc2" />
+<img width="1341" height="518" alt="p5-5" src="https://github.com/user-attachments/assets/9d0459e2-32c4-4c1d-a579-79ce59058871" />
+<img width="1229" height="380" alt="p5-6" src="https://github.com/user-attachments/assets/c96ad5e1-16f3-4b3f-abf3-6fb250713770" />
+
+
+### Launch Template
+<img width="1426" height="774" alt="launch-template" src="https://github.com/user-attachments/assets/7211fdd0-53fd-4e57-a580-b31d3cee2916" />
+
+### Target Group 
+<img width="1572" height="593" alt="tg" src="https://github.com/user-attachments/assets/99139891-5f21-4347-8758-ba01a4700600" />
+
+### ALB con su listener
+<img width="1618" height="524" alt="alb-listener" src="https://github.com/user-attachments/assets/3209675a-8db7-4507-9270-f2a21d1bb130" />
+
+### ASG con su política de escalado e historial de actividad
+<img width="1538" height="535" alt="asg1" src="https://github.com/user-attachments/assets/21e789e4-5f79-487a-bafd-f28e51a478a6" />
+<img width="360" height="553" alt="asg2" src="https://github.com/user-attachments/assets/af2bceef-46a5-4308-8b13-ee01f478b5e9" />
+<img width="1631" height="591" alt="asg3" src="https://github.com/user-attachments/assets/82394960-4675-4394-8ad7-731a47c6539b" />
+
+### Odoo abierto con el DNS del ALB
+<img width="460" height="59" alt="alb1" src="https://github.com/user-attachments/assets/db90587b-6fb3-40cf-a5e7-202b922282ce" />
+<img width="1287" height="290" alt="alb2" src="https://github.com/user-attachments/assets/8c972b06-7e59-431e-8d33-89a449c1bbd3" />
